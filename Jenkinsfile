@@ -2,6 +2,7 @@
 pipeline {
     agent any
 
+    // Jenkins configured tools
     tools {
         jdk 'JDK-21'
         maven 'Maven-3.10'
@@ -13,29 +14,29 @@ pipeline {
 
     stages {
 
-        stage('Checkout SCM') {
+        stage('SCM Synchronization') {
             steps {
-                echo 'Checking out source code from GitHub'
+                echo 'Pulling latest code from GitHub...'
                 checkout scm
             }
         }
 
         stage('Maven Validation') {
             steps {
-                echo 'Validating Maven project'
+                echo 'Validating Maven project...'
                 bat 'mvn validate'
             }
         }
 
-        stage('Build and Test') {
+        stage('Compilation and Automated Testing') {
             steps {
-                echo 'Building Java application and running JUnit tests'
-
+                echo 'Compiling Number Operations and running JUnit tests...'
                 bat 'mvn clean verify'
             }
 
             post {
                 always {
+                    echo 'Publishing JUnit test results...'
                     junit '**/target/surefire-reports/*.xml'
                 }
             }
@@ -43,7 +44,7 @@ pipeline {
 
         stage('Docker Image Build') {
             steps {
-                echo 'Building Docker image'
+                echo 'Building Number Operations Docker image...'
 
                 bat 'docker build -t %DOCKER_REPO%:%BUILD_NUMBER% .'
             }
@@ -51,9 +52,46 @@ pipeline {
 
         stage('Docker Image Tag') {
             steps {
-                echo 'Tagging Docker image as latest'
+                echo 'Tagging Docker image with latest...'
 
                 bat 'docker tag %DOCKER_REPO%:%BUILD_NUMBER% %DOCKER_REPO%:latest'
+            }
+        }
+
+        stage('Docker Hub Credential Verification') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-token-v2',
+                        usernameVariable: 'DOCKER_USERNAME',
+                        passwordVariable: 'DOCKER_PASSWORD'
+                    )
+                ]) {
+
+                    bat '''
+                        @echo off
+
+                        echo Checking Jenkins Docker Hub credentials...
+
+                        echo Docker Username: %DOCKER_USERNAME%
+
+                        echo Testing Docker Hub authentication...
+
+                        powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$env:DOCKER_PASSWORD | docker login --username $env:DOCKER_USERNAME --password-stdin; exit $LASTEXITCODE"
+
+                        if errorlevel 1 (
+                            echo Jenkins Docker authentication failed!
+                            exit /b 1
+                        )
+
+                        echo.
+                        echo Jenkins Docker authentication successful!
+
+                        docker logout
+
+                        exit /b 0
+                    '''
+                }
             }
         }
 
@@ -66,6 +104,7 @@ pipeline {
                         passwordVariable: 'DOCKER_PASSWORD'
                     )
                 ]) {
+
                     bat '''
                         @echo off
 
@@ -79,7 +118,7 @@ pipeline {
                         )
 
                         echo.
-                        echo Docker Hub login successful!
+                        echo Login successful!
 
                         echo.
                         echo Pushing build-number image...
@@ -104,7 +143,7 @@ pipeline {
                         )
 
                         echo.
-                        echo Both images pushed successfully!
+                        echo Both Docker images pushed successfully!
 
                         docker logout
 
@@ -118,11 +157,11 @@ pipeline {
     post {
         success {
             echo 'SUCCESS: Number Operations pipeline completed!'
-            echo 'Docker images pushed successfully to Docker Hub.'
+            echo 'Maven build, JUnit tests and Docker Hub publishing completed successfully!'
         }
 
         failure {
-            echo 'PIPELINE FAILED: Please check the Console Output.'
+            echo 'PIPELINE FAILED: Please check the Jenkins Console Output.'
         }
     }
 }
