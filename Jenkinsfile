@@ -66,71 +66,49 @@ pipeline {
                         passwordVariable: 'DOCKER_PASSWORD'
                     )
                 ]) {
-                    powershell '''
-                        $ErrorActionPreference = "Stop"
+                    bat '''
+                        @echo off
 
-                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_USERNAME)) {
-                            throw "Docker Hub username is missing"
-                        }
+                        echo Logging in to Docker Hub...
 
-                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_PASSWORD)) {
-                            throw "Docker Hub access token is missing"
-                        }
+                        powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$env:DOCKER_PASSWORD | docker login --username $env:DOCKER_USERNAME --password-stdin; exit $LASTEXITCODE"
 
-                        Write-Host "Authenticating with Docker Hub..."
+                        if errorlevel 1 (
+                            echo Docker Hub login failed!
+                            exit /b 1
+                        )
 
-                        $processInfo = New-Object System.Diagnostics.ProcessStartInfo
-                        $processInfo.FileName = "docker"
-                        $processInfo.Arguments = "login --username `"$($env:DOCKER_USERNAME)`" --password-stdin"
-                        $processInfo.UseShellExecute = $false
-                        $processInfo.CreateNoWindow = $true
-                        $processInfo.RedirectStandardInput = $true
-                        $processInfo.RedirectStandardOutput = $true
-                        $processInfo.RedirectStandardError = $true
+                        echo.
+                        echo Docker Hub login successful!
 
-                        $process = New-Object System.Diagnostics.Process
-                        $process.StartInfo = $processInfo
+                        echo.
+                        echo Pushing build-number image...
 
-                        [void]$process.Start()
+                        docker push %DOCKER_REPO%:%BUILD_NUMBER%
 
-                        $process.StandardInput.WriteLine($env:DOCKER_PASSWORD)
-                        $process.StandardInput.Close()
+                        if errorlevel 1 (
+                            echo Build-number image push failed!
+                            docker logout
+                            exit /b 1
+                        )
 
-                        $loginOutput = $process.StandardOutput.ReadToEnd()
-                        $loginError = $process.StandardError.ReadToEnd()
+                        echo.
+                        echo Pushing latest image...
 
-                        $process.WaitForExit()
+                        docker push %DOCKER_REPO%:latest
 
-                        if ($loginOutput) {
-                            Write-Host $loginOutput
-                        }
+                        if errorlevel 1 (
+                            echo Latest image push failed!
+                            docker logout
+                            exit /b 1
+                        )
 
-                        if ($process.ExitCode -ne 0) {
-                            Write-Host $loginError
-                            throw "Docker Hub authentication failed. Check Jenkins credentials."
-                        }
-
-                        Write-Host "Docker Hub authentication successful!"
-
-                        Write-Host "Pushing build-number image..."
-
-                        docker push "$($env:DOCKER_REPO):$($env:BUILD_NUMBER)"
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to push build-number image"
-                        }
-
-                        Write-Host "Pushing latest image..."
-
-                        docker push "$($env:DOCKER_REPO):latest"
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Failed to push latest image"
-                        }
-
-                        Write-Host "Both Docker images pushed successfully!"
+                        echo.
+                        echo Both images pushed successfully!
 
                         docker logout
+
+                        exit /b 0
                     '''
                 }
             }
