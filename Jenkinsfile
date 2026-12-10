@@ -30,6 +30,7 @@ pipeline {
         stage('Build and Test') {
             steps {
                 echo 'Building Java application and running JUnit tests'
+
                 bat 'mvn clean verify'
             }
 
@@ -73,35 +74,63 @@ pipeline {
                         }
 
                         if ([string]::IsNullOrWhiteSpace($env:DOCKER_PASSWORD)) {
-                            throw "Docker Hub password/token is missing"
+                            throw "Docker Hub access token is missing"
                         }
 
-                        Write-Host "Logging in to Docker Hub..."
+                        Write-Host "Authenticating with Docker Hub..."
 
-                        $env:DOCKER_PASSWORD |
-                            docker login --username $env:DOCKER_USERNAME --password-stdin
+                        $processInfo = New-Object System.Diagnostics.ProcessStartInfo
+                        $processInfo.FileName = "docker"
+                        $processInfo.Arguments = "login --username `"$($env:DOCKER_USERNAME)`" --password-stdin"
+                        $processInfo.UseShellExecute = $false
+                        $processInfo.CreateNoWindow = $true
+                        $processInfo.RedirectStandardInput = $true
+                        $processInfo.RedirectStandardOutput = $true
+                        $processInfo.RedirectStandardError = $true
 
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Docker Hub login failed"
+                        $process = New-Object System.Diagnostics.Process
+                        $process.StartInfo = $processInfo
+
+                        [void]$process.Start()
+
+                        $process.StandardInput.WriteLine($env:DOCKER_PASSWORD)
+                        $process.StandardInput.Close()
+
+                        $loginOutput = $process.StandardOutput.ReadToEnd()
+                        $loginError = $process.StandardError.ReadToEnd()
+
+                        $process.WaitForExit()
+
+                        if ($loginOutput) {
+                            Write-Host $loginOutput
                         }
 
-                        Write-Host "Docker Hub login successful"
+                        if ($process.ExitCode -ne 0) {
+                            Write-Host $loginError
+                            throw "Docker Hub authentication failed. Check Jenkins credentials."
+                        }
+
+                        Write-Host "Docker Hub authentication successful!"
+
+                        Write-Host "Pushing build-number image..."
 
                         docker push "$($env:DOCKER_REPO):$($env:BUILD_NUMBER)"
 
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Build-number image push failed"
+                            throw "Failed to push build-number image"
                         }
+
+                        Write-Host "Pushing latest image..."
 
                         docker push "$($env:DOCKER_REPO):latest"
 
                         if ($LASTEXITCODE -ne 0) {
-                            throw "Latest image push failed"
+                            throw "Failed to push latest image"
                         }
 
-                        docker logout
+                        Write-Host "Both Docker images pushed successfully!"
 
-                        Write-Host "Docker images pushed successfully!"
+                        docker logout
                     '''
                 }
             }
@@ -110,11 +139,12 @@ pipeline {
 
     post {
         success {
-            echo 'Number Operations Docker pipeline completed successfully!'
+            echo 'SUCCESS: Number Operations pipeline completed!'
+            echo 'Docker images pushed successfully to Docker Hub.'
         }
 
         failure {
-            echo 'Pipeline failed. Check Console Output.'
+            echo 'PIPELINE FAILED: Please check the Console Output.'
         }
     }
 }
